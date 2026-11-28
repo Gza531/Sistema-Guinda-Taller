@@ -1,5 +1,3 @@
-from decimal import Decimal
-
 from rest_framework import serializers
 
 from ventas.models import Venta
@@ -37,7 +35,25 @@ class EnvioSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class NuevoEnvioSerializer(serializers.Serializer):
+class SinCostoMixin:
+    """
+    El costo del envío no se carga desde Envíos: se calcula por zona y se cobra
+    en la venta (tienda web o pedido entregado con envío), y el envío lo copia.
+    Si alguien lo manda igual, se avisa en vez de ignorarlo en silencio.
+    """
+
+    def validate(self, datos):
+        if "costo" in self.initial_data:
+            raise serializers.ValidationError({
+                "costo": (
+                    "El costo del envío no se carga desde Envíos: "
+                    "se cobra en la venta y el envío lo toma de ahí."
+                )
+            })
+        return datos
+
+
+class NuevoEnvioSerializer(SinCostoMixin, serializers.Serializer):
     venta = serializers.PrimaryKeyRelatedField(
         queryset=Venta.objects.all()
     )
@@ -46,14 +62,6 @@ class NuevoEnvioSerializer(serializers.Serializer):
         max_length=200,
         required=False,
         allow_blank=True
-    )
-
-    costo = serializers.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        min_value=Decimal("0"),
-        required=False,
-        allow_null=True
     )
 
     empresa_transporte = serializers.CharField(
@@ -69,19 +77,11 @@ class NuevoEnvioSerializer(serializers.Serializer):
     )
 
 
-class EditarEnvioSerializer(serializers.Serializer):
+class EditarEnvioSerializer(SinCostoMixin, serializers.Serializer):
     direccion_entrega = serializers.CharField(
         max_length=200,
         required=False,
         allow_blank=True
-    )
-
-    costo = serializers.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        min_value=Decimal("0"),
-        required=False,
-        allow_null=True
     )
 
     empresa_transporte = serializers.CharField(

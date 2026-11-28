@@ -3,6 +3,7 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.exceptions import ValidationError
+from rest_framework.test import APIClient
 
 from cajas.models import Caja, MetodoPago
 from catalogo.models import Categoria, Marca, Producto
@@ -96,3 +97,65 @@ class CostoCobradoTests(TestCase):
 
         services.eliminar_envio(envio=envio)
         self.assertFalse(Envio.objects.filter(pk=envio.pk).exists())
+
+
+class CostoDesdeEnviosTests(TestCase):
+    """
+    Desde el módulo Envíos el costo ya no se carga ni se cambia: se cobra en la
+    venta (calculado por zona) y el envío lo copia. La API lo rechaza si llega.
+    """
+
+    # Mismos datos de prueba que CostoCobradoTests (sin repetir sus tests)
+    _venta = CostoCobradoTests._venta
+
+    @classmethod
+    def setUpTestData(cls):
+        CostoCobradoTests.setUpTestData.__func__(cls)
+        cls.admin = get_user_model().objects.create_superuser(username="admin_envio", password="x")
+
+    def setUp(self):
+        CostoCobradoTests.setUp(self)
+        self.api = APIClient()
+        self.api.force_authenticate(self.admin)
+
+    def test_crear_envio_con_costo_da_400(self):
+        venta = self._venta(Entrega.RETIRO)
+        respuesta = self.api.post(
+            "/api/envios/envios/", {"venta": venta.pk, "costo": "2500.00"}, format="json"
+        )
+        self.assertEqual(respuesta.status_code, 400)
+        self.assertIn("costo", respuesta.data)
+        self.assertFalse(Envio.objects.filter(venta=venta).exists())
+
+    def test_crear_envio_sin_costo_queda_sin_costo(self):
+        venta = self._venta(Entrega.RETIRO)
+        respuesta = self.api.post(
+            "/api/envios/envios/", {"venta": venta.pk, "empresa_transporte": "Andreani"}, format="json"
+        )
+        self.assertEqual(respuesta.status_code, 201)
+        self.assertIsNone(respuesta.data["costo"])
+        self.assertFalse(respuesta.data["costo_cobrado"])
+
+    def test_editar_el_costo_da_400_y_no_lo_cambia(self):
+        venta = self._venta(Entrega.ENVIO, costo_envio=Decimal("6000.00"))
+        envio = Envio.objects.get(venta=venta)
+        respuesta = self.api.patch(
+            f"/api/envios/envios/{envio.pk}/", {"costo": "1.00"}, format="json"
+        )
+        self.assertEqual(respuesta.status_code, 400)
+        self.assertIn("costo", respuesta.data)
+        envio.refresh_from_db()
+        self.assertEqual(envio.costo, Decimal("6000.00"))
+
+    def test_editar_los_demas_datos_sigue_andando(self):
+        venta = self._venta(Entrega.ENVIO, costo_envio=Decimal("6000.00"))
+        envio = Envio.objects.get(venta=venta)
+        respuesta = self.api.patch(
+            f"/api/envios/envios/{envio.pk}/",
+            {"empresa_transporte": "Correo Argentino", "direccion_entrega": "Mitre 50, Salta"},
+            format="json",
+        )
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(respuesta.data["empresa_transporte"], "Correo Argentino")
+        self.assertEqual(respuesta.data["costo"], "6000.00")
+        self.assertTrue(respuesta.data["costo_cobrado"])
