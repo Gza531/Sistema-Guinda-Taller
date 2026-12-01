@@ -54,6 +54,9 @@ class ClienteViewSet(BajaLogicaMixin, viewsets.ModelViewSet):
         cuenta = self.request.query_params.get("cuenta")
         if cuenta in ("si", "no"):
             qs = qs.filter(usuario__isnull=(cuenta == "no"))
+        # ?orden=recientes → los últimos creados primero (listado del panel)
+        if self.request.query_params.get("orden") == "recientes":
+            qs = qs.order_by("-fecha_alta", "-id_cliente")
         return qs
 
     def _bloquear_consumidor_final(self):
